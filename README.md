@@ -29,6 +29,24 @@ Before you run live:
 
 Keys: `Q` quit · `P` pause or resume auto-trading (signals keep running) · `N` show/hide news widgets · `X` twice to flatten every N3ON position.
 
+## MT5 connection check (preflight)
+
+In `live` / `paper` mode the agent checks MT5 **before** the engine starts and shows a checklist:
+
+| Check | If it fails |
+|---|---|
+| MetaTrader5 package | `pip install MetaTrader5` |
+| Terminal running & reachable | open MetaTrader 5; if you have several MT5 installs, set `mt5.path` |
+| Account logged in | MT5: File > Login to Trade Account |
+| Connected to broker server | check internet / Rescan servers / re-login |
+| Algo Trading ON (required for live) | click **Algo Trading** in the MT5 toolbar (Ctrl+E) |
+| Account allows automated trading | not an investor (read-only) login; broker allows EAs |
+| Symbols (XAUUSD + FX) | fix `symbol_suffix` or the symbol names |
+
+If something isn't ready, the screen shows **HOW TO FIX** steps and retries every 5 s. `R` retries now, `S` continues in SIM, `Q` quits. Once every check passes, it shows `✔ MT5 CONNECTED` and the dashboard starts.
+While running: if MT5 drops (offline, or the terminal gets closed), the header shows `MT5 DISCONNECTED • RECONNECTING`, new entries are blocked (armed setups stay armed), and the agent re-attaches to the terminal every 10 s. If Algo Trading gets switched off mid-session, entries are blocked until you switch it back on. Open positions keep their broker-side SL/TP the whole time.
+Settings: `preflight.enabled`, `preflight.retry_sec`, `preflight.reconnect_sec`.
+
 ## News widgets
 
 - **CALENDAR**: ForexFactory weekly calendar (`nfs.faireconomy.media/ff_calendar_thisweek.json`): impact ●●●, currency, countdown, forecast (F) / previous (P). Medium+ shown by default (`news.calendar_min_impact`). Refreshed every 30 min and cached in `state/` (that endpoint rate-limits). That feed does not publish actual values.

@@ -177,7 +177,11 @@ class Dashboard:
         l3.append("   OPEN ", style=DIM)
         l3.append(f"{len(e.positions)} ({fl:+,.2f})", style=f"bold {UP if fl >= 0 else DN}")
         r3 = Text()
-        if e.halted:
+        if e.link_down:
+            r3.append(" MT5 DISCONNECTED • RECONNECTING ", style="bold white on #b8002e" if self.f % 6 < 3 else "bold #ff4d6d")
+        elif e.algo_off:
+            r3.append(" ALGO TRADING OFF • CTRL+E IN MT5 ", style="bold white on #b8002e" if self.f % 6 < 3 else "bold #ff4d6d")
+        elif e.halted:
             r3.append(" HALTED: DAILY LOSS LIMIT ", style="bold white on #8b0000")
         elif e.paused:
             r3.append(" TRADING PAUSED ", style="bold black on #ffd23f")

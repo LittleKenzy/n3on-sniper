@@ -271,7 +271,9 @@ class LiveExecutor:
         return bool(r and r.retcode == mt5.TRADE_RETCODE_DONE)
 
     def positions(self):
-        ps = mt5.positions_get() or []
+        ps = mt5.positions_get()
+        if ps is None:  # IPC error / terminal offline: keep last known state, never fake "closed"
+            return getattr(self, "_last_out", [])
         out = []
         seen = set()
         for p in ps:
@@ -306,6 +308,7 @@ class LiveExecutor:
             self.logf(f"CLOSED #{t} {sym} [{reason}] P/L {pnl:+.2f}", "bold #00ff9c" if pnl >= 0 else "bold #ff4d6d")
             self.meta.pop(str(t), None)
             self._save()
+        self._last_out = out
         return out
 
     def modify_sl(self, p: Position, sl: float):

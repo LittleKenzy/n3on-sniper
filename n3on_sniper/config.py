@@ -21,6 +21,7 @@ DEFAULTS = {
     "magic": 880011,
     "comment_tag": "N3ON",
     "mt5": {"path": "", "login": 0, "password": "", "server": ""},
+    "preflight": {"enabled": True, "retry_sec": 5, "reconnect_sec": 10},
     "server_utc_offset_hours": "auto",
     "deviation_points": 30,
     "poll_interval_ms": 200,

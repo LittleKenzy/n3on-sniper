@@ -40,14 +40,22 @@ def build(args):
     notes = []
     feed = None
     if mode in ("live", "paper"):
+        from .preflight import wait_for_mt5
+
+        decision, _ = wait_for_mt5(cfg, mode, bool(getattr(args, "headless", False)), _key)
+        if decision == "quit":
+            raise SystemExit("MT5 not connected - exit by user.")
+        if decision == "sim":
+            notes.append(("MT5 not connected - user chose SIM mode (synthetic market)", "bold #ff9f43"))
+            mode = "sim"
+    if mode in ("live", "paper"):
         f = MT5Feed(cfg)
         ok, msg = f.connect()
         if ok:
             feed = f
             notes.append((msg, "bold #00ff9c"))
         else:
-            notes.append((f"MT5 unavailable ({msg}) -> SIM mode with synthetic market", "bold #ff4d6d"))
-            mode = "sim"
+            raise SystemExit(f"MT5 connect failed after preflight: {msg}")
     if feed is None:
         feed = SimFeed(cfg)
         notes.append((f"SIM feed: {len(feed.symbols)} pairs, clock x{feed.speed:g} starting "

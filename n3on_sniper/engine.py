@@ -80,6 +80,10 @@ class Engine:
         self._t_pos = 0.0
         self._t_day = 0.0
         self._t_status = 0.0
+        self.link_down = False
+        self.link_down_since = 0.0
+        self.algo_off = False
+        self._t_reconnect = 0.0
         self.show_news = True
         self.news = NewsService(cfg, self.log)
         self.news.start()
@@ -125,6 +129,10 @@ class Engine:
         return st.an.stage, st.an.stage_style
 
     def tradeable(self, st: SymState, direction: int, now: float):
+        if self.link_down:
+            return False, "MT5 disconnected"
+        if self.algo_off:
+            return False, "MT5 Algo Trading is OFF"
         if not self.clock.market_open(now):
             return False, "market closed"
         if st.tick is None or now - st.tick.t > 180:
@@ -282,7 +290,8 @@ class Engine:
             try:
                 self.status = self.feed.status()
             except Exception:
-                pass
+                self.status = dict(self.status, connected=False)
+            self._watch_link(t)
         dk = self.clock.day_key(now)
         eq = float(self.account.get("equity", 0.0) or 0.0)
         if dk != self.day_key and eq > 0:
@@ -306,6 +315,37 @@ class Engine:
                 self.day = self.ex.day_stats(self.day_start_utc)
             except Exception:
                 pass
+
+    def _watch_link(self, t: float):
+        """Runtime MT5 health: block entries while offline / Algo Trading off, auto re-attach the terminal."""
+        if self.feed.kind != "MT5":
+            return
+        up = bool(self.status.get("connected"))
+        if not up and not self.link_down:
+            self.link_down = True
+            self.link_down_since = t
+            self.log("MT5 DISCONNECTED - new entries blocked. Check the MT5 terminal / internet / login.",
+                     "bold white on #b8002e")
+        elif up and self.link_down:
+            self.link_down = False
+            self.log(f"MT5 RECONNECTED after {t - self.link_down_since:.0f}s - trading resumed", "bold black on #00ff9c")
+        if self.link_down and t - self._t_reconnect >= float(self.cfg.get("preflight", {}).get("reconnect_sec", 10)):
+            self._t_reconnect = t
+            try:
+                if self.feed.reconnect():
+                    self.status = self.feed.status()
+                    self.journal.log("MT5 terminal re-attached (waiting for broker connection)")
+            except Exception as e:
+                self.journal.log(f"reconnect error {e!r}")
+        if self.ex.kind == "LIVE" and up:
+            algo = bool(self.status.get("trade_allowed"))
+            if not algo and not self.algo_off:
+                self.algo_off = True
+                self.log("MT5 'Algo Trading' is OFF - entries blocked. Click Algo Trading (Ctrl+E) in MT5.",
+                         "bold white on #b8002e")
+            elif algo and self.algo_off:
+                self.algo_off = False
+                self.log("MT5 Algo Trading ON - entries enabled", "bold black on #00ff9c")
 
     # ------------------------------------------------------------------ setups
     def _end(self, su: Setup, status: str, note: str, now: float, style="#8a93a6"):
@@ -381,6 +421,8 @@ class Engine:
         return f"{tag} {short} {su.grade}"
 
     def _trigger(self, su: Setup, st: SymState, tk: Tick, now: float):
+        if self.link_down or self.algo_off:
+            return  # keep the setup ARMED; it can still fire once MT5 is back
         price = tk.ask if su.direction > 0 else tk.bid
         ok, why = self._prechecks(su, st, now, price)
         if not ok:

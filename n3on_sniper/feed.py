@@ -103,16 +103,35 @@ class MT5Feed:
         self.missing: list[str] = []
         self._tfc = {}
 
-    def connect(self):
-        if mt5 is None:
-            return False, "MetaTrader5 python package not installed"
+    def init_kwargs(self, timeout_ms: int = 10000) -> dict:
         m = self.cfg.get("mt5", {})
-        kw = {}
+        kw = {"timeout": int(timeout_ms)}
         if m.get("path"):
             kw["path"] = m["path"]
         if m.get("login"):
             kw.update(login=int(m["login"]), password=str(m.get("password", "")), server=str(m.get("server", "")))
-        if not mt5.initialize(**kw):
+        return kw
+
+    def reconnect(self) -> bool:
+        """Re-attach to the terminal after it was closed / restarted. Keeps symbol map and specs."""
+        if mt5 is None:
+            return False
+        try:
+            mt5.shutdown()
+        except Exception:
+            pass
+        if not mt5.initialize(**self.init_kwargs(5000)):
+            return False
+        if mt5.account_info() is None:
+            return False
+        for w in self.symbols:
+            mt5.symbol_select(self.map[w], True)
+        return True
+
+    def connect(self):
+        if mt5 is None:
+            return False, "MetaTrader5 python package not installed"
+        if not mt5.initialize(**self.init_kwargs()):
             return False, f"mt5.initialize failed: {mt5.last_error()}"
         acc = mt5.account_info()
         if acc is None:

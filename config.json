@@ -42,6 +42,11 @@
     "password": "",
     "server": ""
   },
+  "preflight": {
+    "enabled": true,
+    "retry_sec": 5,
+    "reconnect_sec": 10
+  },
   "server_utc_offset_hours": "auto",
   "deviation_points": 30,
   "poll_interval_ms": 200,
