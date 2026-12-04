@@ -27,7 +27,15 @@ Before you run live:
 2. The **Algo Trading** button in the MT5 toolbar is ON (green).
 3. Use a maximized terminal (Windows Terminal), ideally 200×55 or larger, so all 30 pairs fit.
 
-Keys: `Q` quit · `P` pause or resume auto-trading (signals keep running) · `X` twice to flatten every N3ON position.
+Keys: `Q` quit · `P` pause or resume auto-trading (signals keep running) · `N` show/hide news widgets · `X` twice to flatten every N3ON position.
+
+## News widgets
+
+- **CALENDAR**: ForexFactory weekly calendar (`nfs.faireconomy.media/ff_calendar_thisweek.json`): impact ●●●, currency, countdown, forecast (F) / previous (P). Medium+ shown by default (`news.calendar_min_impact`). Refreshed every 30 min and cached in `state/` (that endpoint rate-limits). That feed does not publish actual values.
+- **FOREX NEWS WIRE**: RSS headlines from FXStreet, investingLive (ex-ForexLive) and Investing.com, refreshed every 60 s, deduplicated, auto-tagged by currency (USD/EUR/GBP/JPY/CHF/CAD/AUD/NZD/XAU/XAG/OIL). New headlines blink `NEW`; hot words (NFP, CPI, FOMC, hike, cut, intervention...) are highlighted and also written to the engine log.
+- Header shows the next high-impact event with a countdown.
+- **News blackout**: a High-impact event locks new entries for ±15 min on every pair containing that currency (USD events also lock XAUUSD/XAGUSD). Market watch shows `NEWS LOCK USD in 4m`. Configure in `news.blackout` (`enabled: false` to trade through news).
+- Add or remove feeds in `news.feeds` (any RSS/Atom URL). News runs in a background thread, so a network outage never stalls the trading loop.
 
 ## The model
 
@@ -80,6 +88,7 @@ n3on_sniper/executor.py    LiveExecutor (MT5 orders) + PaperExecutor
 n3on_sniper/risk.py        grade-based sizing + portfolio guards
 n3on_sniper/sessions.py    NY-time killzones / Silver Bullet windows (DST aware)
 n3on_sniper/ui.py          rich dashboard
+n3on_sniper/news.py        calendar + RSS headlines thread, currency tagging, news blackout
 n3on_sniper/journal.py     logs/engine_*.log, logs/signals.csv, logs/trades.csv
 n3on_sniper/selftest.py    offline tests
 ```

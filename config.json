@@ -181,6 +181,34 @@
   "paper": {
     "starting_balance": 10000.0
   },
+  "news": {
+    "enabled": true,
+    "calendar_url": "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+    "calendar_refresh_min": 30,
+    "headline_refresh_sec": 60,
+    "max_headlines": 80,
+    "feeds": [
+      {
+        "name": "FXStreet",
+        "url": "https://www.fxstreet.com/rss/news"
+      },
+      {
+        "name": "InvLive",
+        "url": "https://investinglive.com/feed/news"
+      },
+      {
+        "name": "Investing",
+        "url": "https://www.investing.com/rss/news_1.rss"
+      }
+    ],
+    "calendar_min_impact": "Medium",
+    "blackout": {
+      "enabled": true,
+      "min_impact": "High",
+      "before_min": 15,
+      "after_min": 15
+    }
+  },
   "sim": {
     "speed": 12.0,
     "start_ny": "09:50",

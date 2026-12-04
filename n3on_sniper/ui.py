@@ -41,7 +41,16 @@ def sym_style(s: str) -> str:
 def dur(mins: float) -> str:
     mins = int(max(0, mins))
     h, m = divmod(mins, 60)
+    if h >= 24:
+        return f"{h // 24}d{h % 24:02d}h"
     return f"{h}h{m:02d}m" if h else f"{m}m"
+
+
+CCY_STYLE = {"USD": "bold #7fdbff", "EUR": "bold #5c9dff", "GBP": "bold #c77dff", "JPY": "bold #ff5f7a",
+             "CHF": "bold #ff8f8f", "CAD": "bold #ff9f43", "AUD": "bold #5cffb0", "NZD": "bold #3dd6a3",
+             "XAU": "bold #ffd700", "XAG": "bold #d0d6de", "OIL": "bold #a0785a", "CNY": "bold #ff6b6b",
+             "ALL": "bold #e6edf3"}
+SRC_STYLE = {"FXStreet": "#ff9f43", "InvLive": "#00f0ff", "Investing": "#b04cff"}
 
 
 class Dashboard:
@@ -63,14 +72,24 @@ class Dashboard:
         left = Layout(name="l", ratio=3)
         right = Layout(name="r", ratio=2)
         root["b"].split_row(left, right)
-        left.split_column(Layout(self._market(now), size=mk), Layout(self._ticks(body_h - mk - 2)))
+        left.split_column(Layout(self._market(now), size=mk), Layout(name="lb"))
+        lb_h = body_h - mk
+        news_on = e.show_news and e.news.enabled and W >= 150
+        if news_on:
+            left["lb"].split_row(Layout(self._ticks(lb_h - 2), ratio=11), Layout(self._calendar(now, lb_h - 2), ratio=9))
+        else:
+            left["lb"].update(self._ticks(lb_h - 2))
         rows_su = self._setup_rows(now)
         su_h = min(max(6, len(rows_su) + 5), max(6, body_h // 3))
-        po_h = min(max(5, len(e.positions) + 5), max(5, body_h // 3))
-        lg_h = max(3, body_h - su_h - po_h)
-        right.split_column(Layout(self._setups(now, rows_su, su_h - 5), size=su_h),
-                           Layout(self._positions(po_h - 5), size=po_h),
-                           Layout(self._log(lg_h - 2)))
+        po_h = min(max(5, len(e.positions) + 5), max(5, body_h // 4 if news_on else body_h // 3))
+        hl_h = max(6, (body_h - su_h - po_h) * 11 // 20) if news_on else 0
+        lg_h = max(3, body_h - su_h - po_h - hl_h)
+        panels = [Layout(self._setups(now, rows_su, su_h - 5), size=su_h),
+                  Layout(self._positions(po_h - 5), size=po_h)]
+        if news_on:
+            panels.append(Layout(self._headlines(now, hl_h - 2), size=hl_h))
+        panels.append(Layout(self._log(lg_h - 2)))
+        right.split_column(*panels)
         return root
 
     # ------------------------------------------------------------------ header
@@ -125,6 +144,14 @@ class Dashboard:
         nxt = e.clock.next_sb(now)
         if nxt and not sb:
             l2.append(f"   NEXT ⟶ {nxt[0].name} {nxt[0].label()} in {dur(nxt[1])}", style="#b04cff")
+        nh = e.news.next_high(now) if e.news.enabled else None
+        if nh is not None:
+            mins = (nh.t - now) / 60
+            hot = mins <= 15
+            l2.append("   ⚠ " if hot else "   ⚑ ", style="bold #ffd23f")
+            l2.append(f"{nh.ccy} {nh.title[:28]} ", style="bold #ffd23f" if hot else "#e0c97f")
+            l2.append("NOW" if mins <= 0 else f"in {dur(mins)}",
+                      style=("bold black on #ffd23f" if self.f % 6 < 3 else "bold #ffd23f") if hot else "#e0c97f")
         r2 = Text()
         r2.append("NY ", style=DIM)
         r2.append(ny.strftime("%H:%M:%S"), style="bold #ff3df2")
@@ -231,12 +258,11 @@ class Dashboard:
             txt.append(" ▲ " if mv > 0 else " ▼ ", style=f"bold {UP if mv > 0 else DN}")
             txt.append(f"{bid:.{sp.digits}f}".rjust(10), style="bold #e6edf3")
             txt.append(f" {pips:+6.1f}p", style=UP if mv > 0 else DN)
-            txt.append(f"  spr {spr:4.1f}", style="#6b7280")
-            txt.append("  │ ", style="#374151")
+            txt.append(" │ ", style="#374151")
             txt.append(com, style=cst)
             if i < len(lines) - 1:
                 txt.append("\n")
-        title = Text(f" ⚡ TICK STREAM • {e.tps:5.1f} moves/s • every price change analysed ", style="bold #00f0ff")
+        title = Text(f" ⚡ TICK STREAM • {e.tps:5.1f} moves/s • every move analysed ", style="bold #00f0ff")
         return Panel(txt, title=title, title_align="left", border_style="#3d8bff", box=box.ROUNDED)
 
     # ------------------------------------------------------------------ setups
@@ -312,6 +338,89 @@ class Dashboard:
         return Panel(txt, title=Text(" ▶ ENGINE LOG ", style="bold #ffd23f"), title_align="left",
                      border_style="#ffd23f", box=box.ROUNDED)
 
+    # ------------------------------------------------------------------ news: calendar
+    def _calendar(self, now: float, rows: int):
+        e = self.e
+        n = e.news
+        events, _, status, _ = n.snapshot()
+        min_rank = {"Low": 1, "Medium": 2, "High": 3}.get(e.cfg["news"].get("calendar_min_impact", "Medium"), 2)
+        evs = [x for x in events if x.rank >= min_rank and x.t >= now - 90 * 60]
+        rows = max(1, rows)
+        txt = Text(no_wrap=True, overflow="ellipsis")
+        if not evs:
+            txt.append(f"calendar: {status.get('calendar')}", style=DIM)
+        shown = evs[:rows]
+        for i, ev in enumerate(shown):
+            ny = datetime.fromtimestamp(ev.t, NY)
+            mins = (ev.t - now) / 60
+            past = mins < -1
+            locked = ev.rank >= n.bo_rank and -n.bo_after / 60 <= mins <= n.bo_before / 60
+            imp_col = {3: "#ff2e63", 2: "#ff9f43", 1: "#ffd23f"}.get(ev.rank, DIM)
+            today = ny.date() == datetime.fromtimestamp(now, NY).date()
+            txt.append(ny.strftime("%H:%M " if today else "%a%H:%M "), style="#4b5563" if past else "#8a93a6")
+            txt.append("●" * ev.rank + " " * (4 - ev.rank), style=DIM if past else imp_col)
+            txt.append(f"{ev.ccy:<3} ", style=DIM if past else CCY_STYLE.get(ev.ccy, "bold #c9d1d9"))
+            if past:
+                when = "done"
+                wst = "#4b5563"
+            elif mins <= 0:
+                when = "LIVE"
+                wst = "bold black on #ff2e63" if self.f % 4 < 2 else "bold #ff2e63"
+            else:
+                when = dur(mins)
+                wst = "bold black on #ffd23f" if locked else ("bold #ffd23f" if mins <= 60 else "#8a93a6")
+            txt.append(f"{when:>5} ", style=wst)
+            title = ev.title
+            extra = []
+            if ev.actual:
+                extra.append(f"A {ev.actual}")
+            if ev.forecast:
+                extra.append(f"F {ev.forecast}")
+            if ev.previous:
+                extra.append(f"P {ev.previous}")
+            txt.append(title, style="#4b5563" if past else ("bold #e6edf3" if ev.rank >= 3 else "#c9d1d9"))
+            if extra:
+                txt.append(" " + " ".join(extra), style="#4b5563" if past else "#7a8699")
+            if i < len(shown) - 1:
+                txt.append("\n")
+        hi_left = sum(1 for x in events if x.rank >= 3 and x.t >= now)
+        lock = " • lock ±%dm" % (n.bo_before / 60) if n.bo_enabled else ""
+        title = Text(f" ▦ CALENDAR • {hi_left} high left{lock} ", style="bold #ff9f43")
+        return Panel(txt, title=title, title_align="left", border_style="#ff9f43", box=box.ROUNDED)
+
+    # ------------------------------------------------------------------ news: headlines
+    def _headlines(self, now: float, rows: int):
+        e = self.e
+        n = e.news
+        _, heads, status, new_ids = n.snapshot()
+        rows = max(1, rows)
+        txt = Text(no_wrap=True, overflow="ellipsis")
+        if not heads:
+            txt.append(f"headlines: {status.get('headlines')}", style=DIM)
+        shown = heads[:rows]
+        wall = time.time()
+        for i, h in enumerate(shown):
+            age = (wall - h.t) / 60 if h.t else 0
+            fresh = n.is_new(h, new_ids)
+            if fresh:
+                txt.append(" NEW ", style="bold black on #00ff9c" if self.f % 4 < 2 else "bold #00ff9c")
+            else:
+                txt.append(f"{(dur(age) if age < 1440 else '1d+'):>5}", style="#4b5563")
+            txt.append(f" {h.source[:9]:<9} ", style=SRC_STYLE.get(h.source, "#7a5cff"))
+            tags = h.tags[:2]
+            for tg in tags:
+                txt.append(f"{tg}", style=CCY_STYLE.get(tg, "bold #c9d1d9"))
+                txt.append(" ")
+            txt.append(" " * max(0, 8 - sum(len(x) + 1 for x in tags)))
+            stl = "bold #ffd23f" if h.hot else ("bold #e6edf3" if fresh else "#c9d1d9")
+            txt.append(h.title, style=stl)
+            if i < len(shown) - 1:
+                txt.append("\n")
+        ago = (wall - status.get("hl_at", 0)) if status.get("hl_at") else None
+        upd = f"upd {int(ago)}s ago" if ago is not None else status.get("headlines", "")
+        title = Text(f" ≡ FOREX NEWS WIRE • {len(heads)} headlines • {upd} ", style="bold #e0c97f")
+        return Panel(txt, title=title, title_align="left", border_style="#e0c97f", box=box.ROUNDED)
+
     # ------------------------------------------------------------------ footer
     def _footer(self):
         e = self.e
@@ -321,6 +430,8 @@ class Dashboard:
         t.append(" quit ", style=DIM)
         t.append("[P]", style="bold #00f0ff")
         t.append(" pause/resume ", style=DIM)
+        t.append("[N]", style="bold #00f0ff")
+        t.append(" news ", style=DIM)
         t.append("[X][X]", style="bold #ff4d6d")
         t.append(" flatten ", style=DIM)
         t.append("│ ", style="#374151")

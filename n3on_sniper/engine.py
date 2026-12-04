@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .feed import Bars, Tick
+from .news import NewsService
 from .risk import RiskManager
 from .sessions import NY, SessionClock
 from .strategy import Analysis, Setup, Strategy, grade_rank
@@ -79,6 +80,9 @@ class Engine:
         self._t_pos = 0.0
         self._t_day = 0.0
         self._t_status = 0.0
+        self.show_news = True
+        self.news = NewsService(cfg, self.log)
+        self.news.start()
         for s in self.syms:
             self._enqueue(s)
 
@@ -107,6 +111,11 @@ class Engine:
             if p.symbol == s:
                 arrow = "▲" if p.direction > 0 else "▼"
                 return f"IN TRADE {arrow} {p.r:+.1f}R", ("bold #00ff9c" if p.pnl >= 0 else "bold #ff4d6d")
+        ev = self.news.blackout(s, now)
+        if ev is not None:
+            mins = (ev.t - now) / 60
+            when = f"in {mins:.0f}m" if mins > 0 else f"+{-mins:.0f}m"
+            return f"NEWS LOCK {ev.ccy} {when}", "bold black on #ffd23f" if int(now) % 2 else "bold #ffd23f"
         arm = self.active_setups(s)
         if arm:
             su = arm[-1]
@@ -127,6 +136,9 @@ class Engine:
             return False, "long-only symbol"
         if tm == 2 and direction > 0:
             return False, "short-only symbol"
+        ev = self.news.blackout(st.sym, now)
+        if ev is not None:
+            return False, f"news blackout {ev.ccy} {ev.title} @ {datetime.fromtimestamp(ev.t, NY):%H:%M} NY"
         return True, ""
 
     # ------------------------------------------------------------------ main step
@@ -141,6 +153,7 @@ class Engine:
                 for s in self.syms:
                     self._enqueue(s)
             self._session_events(now)
+            self._news_events(now)
         ticks = {}
         for s, st in self.syms.items():
             tk = self.feed.tick(s)
@@ -159,6 +172,16 @@ class Engine:
             self.tps = self._tps_n / el
             self._tps_n = 0
             self._tps_t = time.time()
+
+    def _news_events(self, now: float):
+        for ev, mins in self.news.announcements(now):
+            fc = f" | fcst {ev.forecast}" if ev.forecast else ""
+            pv = f" prev {ev.previous}" if ev.previous else ""
+            if mins > 0:
+                self.log(f"HIGH IMPACT in {mins}m: {ev.ccy} {ev.title}{fc}{pv} - {ev.ccy} pairs locked "
+                         f"±{self.news.bo_before / 60:.0f}m", "bold black on #ffd23f")
+            else:
+                self.log(f"HIGH IMPACT NOW: {ev.ccy} {ev.title}{fc}{pv} - expect volatility", "bold white on #b8002e")
 
     def _session_events(self, now: float):
         kind, w = self.clock.classify(now)
@@ -557,7 +580,11 @@ class Engine:
             ok, msg = self.ex.close(p, None, "FLATTEN")
             self.log(f"FLATTEN #{p.ticket} {p.symbol}: {msg}", "bold #ffd23f" if ok else "bold #ff4d6d")
 
+    def toggle_news(self):
+        self.show_news = not self.show_news
+
     def shutdown(self):
+        self.news.stop()
         now = self.now()
         for su in self.active_setups():
             if su.status == "PENDING":

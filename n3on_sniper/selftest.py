@@ -131,6 +131,49 @@ def check(name, cond, detail=""):
     return bool(cond)
 
 
+def news_tests(cfg) -> bool:
+    from datetime import timezone
+
+    from .news import NewsService, parse_calendar, parse_rss, tag_currencies
+
+    ok = True
+    cal = parse_calendar([
+        {"title": "Non-Farm Employment Change", "country": "USD", "date": "2026-12-04T08:30:00-05:00",
+         "impact": "High", "forecast": "120K", "previous": "100K"},
+        {"title": "Ivey PMI", "country": "CAD", "date": "2026-12-04T10:00:00-05:00", "impact": "Medium"},
+        {"title": "bad row", "country": "EUR", "date": "not-a-date", "impact": "High"},
+    ])
+    ok &= check("calendar parsed (bad row dropped)", len(cal) == 2)
+    nfp_t = ts("08:30")
+    ok &= check("calendar time -> UTC epoch", abs(cal[0].t - nfp_t) < 1, f"{cal[0].t} vs {nfp_t}")
+    rss = (b"<?xml version='1.0'?><rss><channel>"
+           b"<item><title>EUR/USD slides as Fed hike bets rise</title><pubDate>Fri, 04 Dec 2026 12:28:42 GMT</pubDate>"
+           b"<link>https://x/1</link></item>"
+           b"<item><title>Gold steadies ahead of US NFP</title><pubDate>2026-12-04 13:10:38</pubDate></item>"
+           b"</channel></rss>")
+    hs = parse_rss(rss, "TEST")
+    ok &= check("rss parsed 2 items", len(hs) == 2)
+    exp = datetime(2026, 12, 4, 12, 28, 42, tzinfo=timezone.utc).timestamp()
+    ok &= check("rss RFC822 date", bool(hs) and abs(hs[0].t - exp) < 1)
+    exp2 = datetime(2026, 12, 4, 13, 10, 38, tzinfo=timezone.utc).timestamp()
+    ok &= check("rss plain date as GMT", len(hs) == 2 and abs(hs[1].t - exp2) < 1)
+    ok &= check("tags EUR/USD pair", tag_currencies("EUR/USD slides as Fed hike bets rise")[:2] == ["EUR", "USD"])
+    ok &= check("tags gold + USD", set(tag_currencies("Gold steadies ahead of US NFP")) >= {"XAU", "USD"})
+    ok &= check("tags yen/BoJ", "JPY" in tag_currencies("Yen jumps after BoJ Ueda remarks"))
+    c = copy.deepcopy(cfg)
+    c["news"]["enabled"] = False
+    ns = NewsService(c)
+    ns.events = cal
+    ok &= check("blackout XAUUSD 10m before NFP", ns.blackout("XAUUSD", nfp_t - 600) is not None)
+    ok &= check("blackout EURUSD 14m after NFP", ns.blackout("EURUSD", nfp_t + 14 * 60) is not None)
+    ok &= check("no blackout EURUSD 20m after", ns.blackout("EURUSD", nfp_t + 20 * 60) is None)
+    ok &= check("no blackout EURGBP (no USD)", ns.blackout("EURGBP", nfp_t) is None)
+    ok &= check("medium CAD event does not lock", ns.blackout("USDCAD", ts("10:00")) is None)
+    ann = ns.announcements(nfp_t - 600)
+    ok &= check("15m announcement fires once", len(ann) == 1 and not ns.announcements(nfp_t - 590))
+    return ok
+
+
 def main():
     cfg = copy.deepcopy(DEFAULTS)
     clock = SessionClock(cfg)
@@ -204,6 +247,9 @@ def main():
     print("- no setup when price already ran through the stop")
     _, s3 = strat.analyze("EURUSD", SPEC, m1, m5, h1, d1, Tick(1.0980, 1.09809, now), now, lambda s: None)
     ok &= check("invalidated long rejected", not [s for s in s3 if s.direction > 0])
+
+    print("- news")
+    ok &= news_tests(cfg)
 
     print("RESULT:", "ALL PASS" if ok else "FAILURES")
     return 0 if ok else 1

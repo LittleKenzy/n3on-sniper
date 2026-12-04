@@ -78,6 +78,8 @@ def handle_key(eng, k, state):
         return False
     if k in ("p", "P"):
         eng.toggle_pause()
+    elif k in ("n", "N"):
+        eng.toggle_news()
     elif k in ("x", "X"):
         if time.time() - state.get("x", 0) < 2.0:
             state["x"] = 0
